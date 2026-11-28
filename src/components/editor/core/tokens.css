@@ -698,6 +698,8 @@
   margin-block: var(--editor-code-gap-y);
   padding: var(--editor-code-padding);
   overflow-x: auto;
+  white-space: pre;
+  tab-size: 2;
   border-radius: var(--editor-code-radius);
   /* `!important` preserves the old `!bg-muted`: Shiki's pre background
      would otherwise win over the theme class. The value itself follows the
