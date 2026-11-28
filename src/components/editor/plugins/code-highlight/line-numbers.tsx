@@ -27,15 +27,11 @@ interface CodeGutter {
   width: string;
 }
 
-interface PendingCodeBlockMeasure {
+interface PendingCodeBlock {
   basePaddingLeft: string;
-  density: string;
   element: HTMLElement;
   key: string;
-  lineHeight: number;
   lines: number;
-  paddingTop: number;
-  rect: DOMRect;
   width: string;
 }
 
@@ -71,22 +67,25 @@ const restoreCodePadding = (elements: ReadonlySet<HTMLElement>): void => {
 
 /**
  * Line-number gutter overlay for editor code blocks (including code blocks
- * nested inside callouts, collapsibles, layouts, or tables). Separates DOM
- * reads from writes to avoid interleaved layout thrashing.
+ * nested inside callouts, collapsibles, layouts, or tables). Applies every
+ * `paddingLeft` write before reading `getBoundingClientRect` so DOM style
+ * resets from `CodeNode.updateDOM` (e.g. light/dark theme switches) never
+ * leave `hostRect` or block offsets measured against pre-gutter geometry.
  */
 export function CodeLineNumbersPlugin({ className }: { className?: string }) {
   const [editor] = useLexicalComposerContext();
   const host = useContext(CodeGutterHostContext);
   const themeContext = useCodeBlockTheme();
   const resolvedTheme = useResolvedTheme();
+  const themeFamily = themeContext?.family ?? DEFAULT_CODE_BLOCK_THEME_FAMILY;
+  const themeKey = `${themeFamily}:${resolvedTheme}`;
   const gutterColor = getCodeBlockGutterColor(
-    resolveCodeBlockThemeId(
-      themeContext?.family ?? DEFAULT_CODE_BLOCK_THEME_FAMILY,
-      resolvedTheme
-    )
+    resolveCodeBlockThemeId(themeFamily, resolvedTheme)
   );
   const [gutters, setGutters] = useState<CodeGutter[]>([]);
   const touchedElements = useRef(new Set<HTMLElement>());
+  const scheduleCollectRef = useRef<(() => void) | null>(null);
+  const lastThemeKeyRef = useRef(themeKey);
 
   useEffect(() => {
     let frameId: number | null = null;
@@ -136,61 +135,49 @@ export function CodeLineNumbersPlugin({ className }: { className?: string }) {
         }
       }
 
-      // Phase 1: batch all layout reads.
-      const hostRect = host.getBoundingClientRect();
-      const measures: PendingCodeBlockMeasure[] = [];
-
+      // Phase 1: resolve base padding for uncached blocks (before gutter writes).
+      const pending: PendingCodeBlock[] = [];
       for (const { element, key, lines } of codeBlocks) {
-        const computed = window.getComputedStyle(element);
         const basePaddingLeft =
-          element.dataset.codeGutterBase ?? computed.paddingLeft;
-        const width = `${String(lines).length}ch`;
-        const rect = element.getBoundingClientRect();
-
-        measures.push({
+          element.dataset.codeGutterBase ??
+          window.getComputedStyle(element).paddingLeft;
+        pending.push({
           basePaddingLeft,
-          density: activeDensity,
           element,
           key,
-          lineHeight: Number.parseFloat(computed.lineHeight) || 32,
           lines,
-          paddingTop: Number.parseFloat(computed.paddingTop) || 0,
-          rect,
-          width,
+          width: `${String(lines).length}ch`,
         });
       }
 
-      // Phase 2: batch all DOM style writes.
-      const next: CodeGutter[] = [];
-      for (const measure of measures) {
-        const {
-          basePaddingLeft,
-          density,
-          element,
-          key,
-          lineHeight,
-          lines,
-          paddingTop,
-          rect,
-          width,
-        } = measure;
-
+      // Phase 2: batch all DOM style writes BEFORE any geometry reads so
+      // restoring `paddingLeft` (e.g. after `CodeNode.updateDOM` overwrites
+      // `style` on theme switches) settles wrapping/scrollbars before measuring.
+      for (const item of pending) {
+        const { basePaddingLeft, element, width } = item;
         if (element.dataset.codeGutterBase !== basePaddingLeft) {
           element.dataset.codeGutterBase = basePaddingLeft;
         }
-        element.dataset.codeGutterDensity = density;
+        element.dataset.codeGutterDensity = activeDensity;
         const nextPaddingLeft = `calc(${basePaddingLeft} + ${width} + ${GUTTER_LEFT_INSET + GUTTER_GAP}px)`;
         if (element.style.paddingLeft !== nextPaddingLeft) {
           element.style.paddingLeft = nextPaddingLeft;
         }
         touchedElements.current.add(element);
+      }
 
+      // Phase 3: batch all post-write layout reads against a fresh `hostRect`.
+      const hostRect = host.getBoundingClientRect();
+      const next: CodeGutter[] = [];
+      for (const { element, key, lines, width } of pending) {
+        const computed = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
         next.push({
           key,
           left: rect.left - hostRect.left + GUTTER_LEFT_INSET,
-          lineHeight,
+          lineHeight: Number.parseFloat(computed.lineHeight) || 32,
           lines,
-          paddingTop,
+          paddingTop: Number.parseFloat(computed.paddingTop) || 0,
           top: rect.top - hostRect.top,
           width,
         });
@@ -209,6 +196,7 @@ export function CodeLineNumbersPlugin({ className }: { className?: string }) {
       });
     };
 
+    scheduleCollectRef.current = scheduleCollect;
     collect();
     const unregister = editor.registerUpdateListener(scheduleCollect);
     const observer = new ResizeObserver(scheduleCollect);
@@ -217,6 +205,7 @@ export function CodeLineNumbersPlugin({ className }: { className?: string }) {
     }
     const touched = touchedElements.current;
     return () => {
+      scheduleCollectRef.current = null;
       if (frameId !== null) {
         window.cancelAnimationFrame(frameId);
         frameId = null;
@@ -227,6 +216,16 @@ export function CodeLineNumbersPlugin({ className }: { className?: string }) {
       touched.clear();
     };
   }, [editor, host]);
+
+  // Re-collect when light/dark mode or code-block theme family flips so
+  // `CodeNode.updateDOM` style rewrites restore padding and gutter geometry.
+  useEffect(() => {
+    if (lastThemeKeyRef.current === themeKey) {
+      return;
+    }
+    lastThemeKeyRef.current = themeKey;
+    scheduleCollectRef.current?.();
+  }, [themeKey]);
 
   if (!host) {
     return null;

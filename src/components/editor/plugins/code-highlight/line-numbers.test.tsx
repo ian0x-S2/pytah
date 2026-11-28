@@ -121,4 +121,121 @@ describe("CodeLineNumbersPlugin", () => {
     }
     strictEqual(gutter.querySelectorAll("span").length, 1);
   });
+
+  test("restores gutter padding before measuring rects when CodeNode style is overwritten on theme toggle", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    const config = createEditorConfig({
+      editable: true,
+      editorState: () => {
+        $getRoot().append($createParagraphNode());
+        const first = $createCodeNode("tsx");
+        first.append($createTextNode("const a = 1;"));
+        const second = $createCodeNode("rust");
+        second.append(
+          $createTextNode("use std::collections::HashMap;\nfn main() {}")
+        );
+        $getRoot().append(first, second);
+      },
+      featureNodes: [],
+    });
+
+    const Harness = ({ mode }: { mode: "light" | "dark" }) => {
+      const [host, setHost] = useState<HTMLElement | null>(null);
+      return createElement(
+        ThemeContext.Provider,
+        {
+          value: {
+            resolvedTheme: mode,
+            setTheme: () => {},
+            theme: mode,
+          },
+        },
+        createElement(
+          LexicalComposer,
+          { initialConfig: config },
+          createElement(
+            "div",
+            { style: { position: "relative" } },
+            createElement(RichTextPlugin, {
+              ErrorBoundary: LexicalErrorBoundary,
+              contentEditable: createElement(ContentEditable),
+            }),
+            createElement("div", { "data-gutter-host": "", ref: setHost }),
+            createElement(
+              CodeGutterHostContext.Provider,
+              { value: host },
+              createElement(CodeLineNumbersPlugin)
+            )
+          )
+        )
+      );
+    };
+
+    await act(() => {
+      root.render(createElement(Harness, { mode: "light" }));
+    });
+    await act(() => {});
+
+    const codeElements = [...container.querySelectorAll("code")];
+    const [firstCode, secondCode] = codeElements;
+    const hostElement = container.querySelector("[data-gutter-host]");
+    if (
+      !(
+        firstCode instanceof HTMLElement &&
+        secondCode instanceof HTMLElement &&
+        hostElement instanceof HTMLElement
+      )
+    ) {
+      throw new Error("expected two code blocks and gutter host");
+    }
+
+    // Simulate layout whose second block shifts down by 32px once the first
+    // block has its gutter padding restored (e.g. a wrapped line or scrollbar).
+    // When CodeNode.updateDOM wipes `style`, measuring BEFORE restoring
+    // `paddingLeft` would freeze the stale pre-gutter `top` (180 instead of 212).
+    hostElement.getBoundingClientRect = () => new DOMRect(0, 0, 600, 500);
+    firstCode.getBoundingClientRect = () =>
+      new DOMRect(
+        0,
+        40,
+        500,
+        firstCode.style.paddingLeft.includes("calc(") ? 104 : 72
+      );
+    secondCode.getBoundingClientRect = () =>
+      new DOMRect(
+        0,
+        firstCode.style.paddingLeft.includes("calc(") ? 212 : 180,
+        500,
+        104
+      );
+
+    // Simulate CodeNode.updateDOM overwriting the `style` attribute on theme flip.
+    firstCode.setAttribute(
+      "style",
+      "background-color: #2d353b; color: #d3c6aa;"
+    );
+    secondCode.setAttribute(
+      "style",
+      "background-color: #2d353b; color: #d3c6aa;"
+    );
+
+    await act(async () => {
+      root.render(createElement(Harness, { mode: "dark" }));
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+    });
+
+    const gutters = [...container.querySelectorAll("[data-code-gutter]")];
+    const [, secondGutter] = gutters;
+    if (!(secondGutter instanceof HTMLElement)) {
+      throw new Error("second code gutter missing");
+    }
+    strictEqual(firstCode.style.paddingLeft.includes("calc("), true);
+    strictEqual(secondCode.style.paddingLeft.includes("calc("), true);
+    strictEqual(secondGutter.style.top, "212px");
+  });
 });
