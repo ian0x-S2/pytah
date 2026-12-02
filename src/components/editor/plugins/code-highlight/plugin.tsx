@@ -161,9 +161,6 @@ const $syncShikiTokens = (
   if (editor.isComposing()) {
     return;
   }
-  if (node.getLanguage() === undefined) {
-    node.setLanguage(tokenizer.defaultLanguage);
-  }
   const previousTheme = node.getTheme();
   if (previousTheme !== codeBlockTheme) {
     node.setTheme(codeBlockTheme);
@@ -171,6 +168,9 @@ const $syncShikiTokens = (
   if (!node.getIsSyntaxHighlightSupported()) {
     node.setIsSyntaxHighlightSupported(true);
   }
+  // Highlight untagged blocks with the default grammar without mutating
+  // `node.getLanguage()`, so plain fenced blocks preserve an unset language
+  // when serialized back to Markdown or JSON.
   let tokens: LexicalNode[];
   try {
     tokens = tokenizer.$tokenize(
