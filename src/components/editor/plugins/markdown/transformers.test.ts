@@ -1,4 +1,4 @@
-import { strictEqual } from "node:assert/strict";
+import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
@@ -7,6 +7,7 @@ import {
 } from "@lexical/extension";
 import { createHeadlessEditor } from "@lexical/headless";
 import { createEmptyHistoryState, registerHistory } from "@lexical/history";
+import { $isListItemNode, $isListNode } from "@lexical/list";
 import type { ElementTransformer } from "@lexical/markdown";
 import {
   $convertFromMarkdownString,
@@ -27,6 +28,7 @@ import { $createWeblinkNode } from "../../core/nodes/weblink/node";
 import {
   $replaceWithHorizontalRule,
   BUILTIN_MARKDOWN_TRANSFORMERS,
+  CHECK_LIST_MARKDOWN_TRANSFORMER,
   HORIZONTAL_RULE_MARKDOWN_TRANSFORMER,
 } from "./transformers";
 
@@ -249,5 +251,125 @@ describe("Table and Weblink markdown transformers", () => {
       true
     );
     strictEqual(markdown.includes("[Lexical](https://lexical.dev)"), true);
+  });
+});
+
+describe("Checklist markdown transformer", () => {
+  test("is part of the always-on transformer set", () => {
+    strictEqual(
+      BUILTIN_MARKDOWN_TRANSFORMERS.includes(CHECK_LIST_MARKDOWN_TRANSFORMER),
+      true
+    );
+  });
+
+  test("imports uppercase GFM task items (- [X]) as checked", async () => {
+    const editor = createTestEditor();
+    const markdown = [
+      "- [ ] Open",
+      "- [X] Uppercase done",
+      "- [x] Lowercase done",
+    ].join("\n");
+
+    await editor.update(() => {
+      $convertFromMarkdownString(markdown, [...BUILTIN_MARKDOWN_TRANSFORMERS]);
+    });
+
+    const items: { checked: boolean | undefined; text: string }[] = [];
+    let exported = "";
+    editor.getEditorState().read(() => {
+      const first = $getRoot().getFirstChild();
+      strictEqual($isListNode(first), true);
+      if ($isListNode(first)) {
+        for (const child of first.getChildren()) {
+          if ($isListItemNode(child)) {
+            items.push({
+              checked: child.getChecked(),
+              text: child.getTextContent(),
+            });
+          }
+        }
+      }
+      exported = $convertToMarkdownString([...BUILTIN_MARKDOWN_TRANSFORMERS]);
+    });
+
+    deepStrictEqual(items, [
+      { checked: false, text: "Open" },
+      { checked: true, text: "Uppercase done" },
+      { checked: true, text: "Lowercase done" },
+    ]);
+    strictEqual(
+      exported,
+      ["- [ ] Open", "- [x] Uppercase done", "- [x] Lowercase done"].join("\n")
+    );
+  });
+
+  test("preserves alternate markers and nested indentation for uppercase task items", async () => {
+    const editor = createTestEditor();
+
+    await editor.update(() => {
+      $convertFromMarkdownString("* [X] Starred task", [
+        ...BUILTIN_MARKDOWN_TRANSFORMERS,
+      ]);
+    });
+
+    const starredExport = editor
+      .getEditorState()
+      .read(() => $convertToMarkdownString([...BUILTIN_MARKDOWN_TRANSFORMERS]));
+    strictEqual(starredExport, "* [x] Starred task");
+
+    const nestedMarkdown = ["- [X] Parent task", "    - [X] Nested task"].join(
+      "\n"
+    );
+
+    await editor.update(() => {
+      $convertFromMarkdownString(nestedMarkdown, [
+        ...BUILTIN_MARKDOWN_TRANSFORMERS,
+      ]);
+    });
+
+    const nestedExport = editor
+      .getEditorState()
+      .read(() => $convertToMarkdownString([...BUILTIN_MARKDOWN_TRANSFORMERS]));
+
+    strictEqual(
+      nestedExport,
+      ["- [x] Parent task", "    - [x] Nested task"].join("\n")
+    );
+  });
+
+  test("handles uppercase [X] on live shortcut replacement", async () => {
+    const editor = createTestEditor();
+
+    await editor.update(() => {
+      const root = $getRoot();
+      const paragraph = $createParagraphNode();
+      const text = $createTextNode("Shipped");
+      paragraph.append(text);
+      root.append(paragraph);
+
+      const match = "- [X] ".match(CHECK_LIST_MARKDOWN_TRANSFORMER.regExp);
+      strictEqual(match !== null, true);
+      if (match) {
+        CHECK_LIST_MARKDOWN_TRANSFORMER.replace(
+          paragraph,
+          [text],
+          match,
+          false
+        );
+      }
+    });
+
+    editor.getEditorState().read(() => {
+      const list = $getRoot().getFirstChild();
+      strictEqual($isListNode(list), true);
+      if ($isListNode(list)) {
+        const item = list.getFirstChild();
+        strictEqual($isListItemNode(item), true);
+        if ($isListItemNode(item)) {
+          strictEqual(item.getChecked(), true);
+          strictEqual(item.getTextContent(), "Shipped");
+        }
+      }
+    });
   });
 });

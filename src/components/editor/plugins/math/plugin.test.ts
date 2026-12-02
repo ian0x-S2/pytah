@@ -7,7 +7,7 @@ import type {
   MultilineElementTransformer,
   TextMatchTransformer,
 } from "@lexical/markdown";
-import { $getRoot } from "lexical";
+import { $getRoot, $isElementNode } from "lexical";
 
 import { createEditorConfig } from "../../core/config";
 import {
@@ -130,5 +130,50 @@ describe("Math Plugin and Transformers", () => {
         );
       strictEqual(hasMath, true);
     });
+
+    await editor.update(() => {
+      $convertFromMarkdownString(
+        "Greek $\\alpha + \\beta$ works.",
+        transformers
+      );
+    });
+    editor.getEditorState().read(() => {
+      const paragraph = $getRoot().getFirstChild();
+      const mathNodes = $isElementNode(paragraph)
+        ? paragraph.getChildren().filter((child) => $isMathNode(child))
+        : [];
+      strictEqual(mathNodes.length, 1);
+      const [firstMath] = mathNodes;
+      strictEqual($isMathNode(firstMath), true);
+      if ($isMathNode(firstMath)) {
+        strictEqual(firstMath.getEquation(), "\\alpha + \\beta");
+      }
+    });
+  });
+
+  test("ignores escaped dollar signs, inline double-dollar spans, and multiline spans", async () => {
+    const editor = createTestEditor();
+    const transformers = [MATH_INLINE_MARKDOWN_TRANSFORMER];
+
+    for (const input of [
+      "Escaped \\$a + b$ stays literal.",
+      "Escaped $a + b\\$ stays literal.",
+      "Inline $$x + 1$$ stays literal.",
+    ]) {
+      await editor.update(() => {
+        $convertFromMarkdownString(input, transformers);
+      });
+      editor.getEditorState().read(() => {
+        const paragraph = $getRoot().getFirstChild();
+        const hasMath =
+          $isElementNode(paragraph) &&
+          paragraph.getChildren().some((child) => $isMathNode(child));
+        strictEqual(hasMath, false, `unexpected math match for: ${input}`);
+      });
+    }
+
+    const { importRegExp } = MATH_INLINE_MARKDOWN_TRANSFORMER;
+    strictEqual(importRegExp !== undefined, true);
+    strictEqual(importRegExp?.test("line 1 $a\nb$ line 2"), false);
   });
 });

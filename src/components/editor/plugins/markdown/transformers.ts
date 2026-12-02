@@ -248,6 +248,33 @@ export const HORIZONTAL_RULE_MARKDOWN_TRANSFORMER: ElementTransformer = {
   type: "element",
 };
 
+const normalizeCheckListMatch = (match: string[]): string[] => {
+  if (match[3] !== "X") {
+    return match;
+  }
+
+  const normalized = [...match];
+  normalized[3] = "x";
+  return normalized;
+};
+
+/**
+ * Wraps Lexical's `CHECK_LIST` transformer so uppercase GFM task markers
+ * (`- [X] Done`) import and trigger as checked instead of silently turning
+ * into unchecked items. Lexical's `CHECK_LIST` regex is case-insensitive,
+ * while its `replace` handler compares `match[3] === "x"` case-sensitively.
+ */
+export const CHECK_LIST_MARKDOWN_TRANSFORMER: ElementTransformer = {
+  ...CHECK_LIST,
+  replace: (parentNode, children, match, isImport) =>
+    CHECK_LIST.replace(
+      parentNode,
+      children,
+      normalizeCheckListMatch(match),
+      isImport
+    ),
+};
+
 /**
  * Core-owned transformer set: everything the base editor ships without any
  * feature item installed. Feature-scoped transformers live beside their
@@ -255,7 +282,7 @@ export const HORIZONTAL_RULE_MARKDOWN_TRANSFORMER: ElementTransformer = {
  * through their feature descriptor instead.
  */
 export const BUILTIN_MARKDOWN_TRANSFORMERS = [
-  CHECK_LIST,
+  CHECK_LIST_MARKDOWN_TRANSFORMER,
   HORIZONTAL_RULE_MARKDOWN_TRANSFORMER,
   TABLE_MARKDOWN_TRANSFORMER,
   WEBLINK_BLOCK_MARKDOWN_TRANSFORMER,

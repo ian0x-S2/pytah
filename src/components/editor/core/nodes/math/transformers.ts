@@ -5,10 +5,12 @@ import type {
 
 import { $createMathNode, $isMathNode, MathNode } from "./node";
 
-// Requires non-whitespace directly inside both delimiters and rejects a digit
-// right after the closing `$`, preventing currency strings like "$5 and $10"
-// from being parsed as inline math while preserving "$x$" and "$E = mc^2$".
-const INLINE_MATH_REGEXP = /\$(?<equation>[^\s$](?:[^$]*[^\s$])?)\$(?!\d)/u;
+// Requires non-whitespace directly inside both delimiters and rejects escaped
+// `\$`, double `$$`, newlines, and a digit right after the closing `$`,
+// preventing currency ("$5 and $10"), escaped dollars, and inline `$$...$$`
+// from being misparsed while preserving "$x$" and "$E = mc^2$".
+const INLINE_MATH_REGEXP =
+  /(?<!\\)(?<!\$)\$(?<equation>[^\s$](?:[^$\n]*[^\s$])?)(?<!\\)\$(?!\$)(?!\d)/u;
 
 export const MATH_INLINE_MARKDOWN_TRANSFORMER: TextMatchTransformer = {
   dependencies: [MathNode],

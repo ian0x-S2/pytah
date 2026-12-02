@@ -44,6 +44,10 @@ const {
 } = await import("lexical");
 const { createEditorConfig } = await import("../../core/config");
 const { resolveEditorFeatures } = await import("../../core/composition");
+const { $convertFromMarkdownString, $convertToMarkdownString } =
+  await import("@lexical/markdown");
+const { BUILTIN_MARKDOWN_TRANSFORMERS } =
+  await import("../markdown/transformers");
 const { ShikiTokenizer, tokenizeCodeLines } = await import("./shiki-tokenizer");
 const { ThemeContext } = await import("@/components/theme-context");
 const { EditorContent } = await import("../../ui/content");
@@ -190,6 +194,7 @@ const readCodeNode = (editor: LexicalEditor) =>
           childTypes: child
             .getChildren()
             .map((node: LexicalNode) => node.getType()),
+          language: child.getLanguage(),
           theme: child.getTheme(),
         };
       }
@@ -286,6 +291,48 @@ describe("CodeHighlightPlugin arming", () => {
 
       const afterArm = readCodeNode(editorRef);
       strictEqual(afterArm?.theme, "nord-dark");
+    } finally {
+      pendingFrames.clear();
+    }
+  });
+
+  test("highlighting an untagged fenced block preserves an unset language on markdown round-trip", async () => {
+    try {
+      const plainFenceMarkdown = `\`\`\`\n${CODE_SNIPPET}\n\`\`\``;
+      await renderCodeHighlightPlugin("light", () => {
+        $convertFromMarkdownString(plainFenceMarkdown, [
+          ...BUILTIN_MARKDOWN_TRANSFORMERS,
+        ]);
+      });
+      await new Promise<void>((resolve) => {
+        queueMicrotask(() => {
+          resolve();
+        });
+      });
+
+      if (!editorRef) {
+        throw new Error("editor reference missing");
+      }
+
+      strictEqual(readCodeNode(editorRef)?.language, undefined);
+
+      await runAct(() => {
+        fireFrames();
+        fireFrames();
+      });
+
+      const highlighted = await pollForHighlightNodes();
+      strictEqual(highlighted, true);
+
+      // Default grammar highlighting runs, but the node's own language stays
+      // unset so serializing back to Markdown never injects `javascript`.
+      strictEqual(readCodeNode(editorRef)?.language, undefined);
+      const exported = editorRef
+        .getEditorState()
+        .read(() =>
+          $convertToMarkdownString([...BUILTIN_MARKDOWN_TRANSFORMERS])
+        );
+      strictEqual(exported, plainFenceMarkdown);
     } finally {
       pendingFrames.clear();
     }
